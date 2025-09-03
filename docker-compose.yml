@@ -1,0 +1,54 @@
+# version: "3.9"
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-faceid}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    ports:
+      - "5432:5432"
+    volumes:
+      - db_data:/var/lib/postgresql/data
+
+  api:
+    build: ./api
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      API_DATABASE_URL: ${API_DATABASE_URL:-postgres://postgres:postgres@db:5432/faceid}
+      API_STORAGE_DIR: ${API_STORAGE_DIR:-/data/videos}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3000}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "3001:3001"
+    volumes:
+      - videos_data:/data/videos
+
+  infer:
+    build: ./infer
+    environment:
+      PORT: 8000
+    ports:
+      - "8000:8000"
+
+  ui:
+    build: ./ui
+    environment:
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:3001}
+    depends_on:
+      - api
+    ports:
+      - "3000:3000"
+
+volumes:
+  db_data:
+  videos_data:
