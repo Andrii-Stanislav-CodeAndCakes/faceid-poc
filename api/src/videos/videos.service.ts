@@ -189,4 +189,15 @@ export class VideosService {
       throw err;
     }
   }
+
+  async listVideos(limit = 50) {
+    const { rows } = await this.db.pool.query(
+      `SELECT id, filename, status, stage, progress, created_at
+       FROM video
+       ORDER BY created_at DESC
+       LIMIT $1`,
+      [limit]
+    );
+    return rows;
+  }
 }

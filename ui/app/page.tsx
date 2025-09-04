@@ -28,6 +28,10 @@ export default function Page() {
 
   return (
     <div>
+      <p style={{ marginTop: 16 }}>
+        <a href="/videos">Перейти до списку відео →</a>
+      </p>
+
       <form onSubmit={onSubmit} style={{ display: "grid", gap: 12 }}>
         <input
           type="file"

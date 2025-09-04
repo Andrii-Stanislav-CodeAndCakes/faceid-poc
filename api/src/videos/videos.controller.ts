@@ -6,8 +6,10 @@ import {
   Post,
   UploadedFile,
   UseInterceptors,
-  Header, // <— додали
+  Header,
 } from "@nestjs/common";
+import { Query } from "@nestjs/common";
+
 import { FileInterceptor } from "@nestjs/platform-express";
 import { diskStorage } from "multer";
 import { v4 as uuidv4 } from "uuid";
@@ -72,5 +74,23 @@ export class VideosController {
   @Get(":id/detections")
   async detections(@Param("id") id: string) {
     return this.videos.getDetections(id);
+  }
+
+  @Get()
+  async list(@Query("limit") limit = "50") {
+    return this.videos.listVideos(Number(limit) || 50);
+  }
+
+  @Get(":id")
+  async one(@Param("id") id: string) {
+    const v = await this.videos.getByIdOrThrow(id);
+    return {
+      id: v.id,
+      filename: v.filename,
+      status: v.status,
+      stage: v.stage,
+      progress: v.progress,
+      created_at: v.created_at,
+    };
   }
 }
