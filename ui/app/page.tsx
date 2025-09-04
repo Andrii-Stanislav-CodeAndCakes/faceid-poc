@@ -1,11 +1,13 @@
 'use client';
 import { useState } from 'react';
 
+// @ts-ignore
+const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
+
 export default function Page() {
   const [file, setFile] = useState<File | null>(null);
   const [status, setStatus] = useState<string>('');
   const [videoId, setVideoId] = useState<string>('');
-  const API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
 
   const onSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
