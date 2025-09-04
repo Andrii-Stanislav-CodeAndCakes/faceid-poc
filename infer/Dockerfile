@@ -3,9 +3,9 @@ WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
-# System deps for OpenCV headless may be minimal
+# ✅ Додано build-essential (містить g++) + ffmpeg і libglib2.0-0 для OpenCV headless + curl для healthcheck
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    libglib2.0-0 \
+    build-essential ffmpeg libglib2.0-0 curl \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt ./

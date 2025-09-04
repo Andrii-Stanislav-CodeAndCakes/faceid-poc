@@ -1,6 +1,17 @@
 # version: "3.9"
 
 services:
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    command: ["redis-server", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "PING"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   db:
     image: pgvector/pgvector:pg16
     environment:
@@ -25,9 +36,20 @@ services:
       API_DATABASE_URL: ${API_DATABASE_URL:-postgres://postgres:postgres@db:5432/faceid}
       API_STORAGE_DIR: ${API_STORAGE_DIR:-/data/videos}
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3000}
-    depends_on:
-      db:
-        condition: service_healthy
+      PY_INFER_URL: ${PY_INFER_URL:-http://infer:8000}
+      MATCH_STRICT: ${MATCH_STRICT:-0.55}
+      MATCH_WEAK: ${MATCH_WEAK:-0.45}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      QUEUE_CONCURRENCY: ${QUEUE_CONCURRENCY:-1} # скільки job паралельно
+      QUEUE_PREFIX: ${QUEUE_PREFIX:-faceid}
+      JOB_TIMEOUT_MS: ${JOB_TIMEOUT_MS:-900000} # 15 хв на job
+    # depends_on:
+    #   db:
+    #     condition: service_healthy
+    #   infer:
+    #     condition: service_healthy
+    #   redis:
+    #     condition: service_healthy
     ports:
       - "3001:3001"
     volumes:
@@ -36,9 +58,18 @@ services:
   infer:
     build: ./infer
     environment:
-      PORT: 8000
+      LOG_LEVEL: DEBUG
+      LOG_EVERY_N_FRAMES: 25 # логувати кожен 25-й кадр
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
     ports:
       - "8000:8000"
+    volumes:
+      - videos_data:/data/videos
 
   ui:
     build: ./ui
