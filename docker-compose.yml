@@ -53,7 +53,7 @@ services:
     ports:
       - "3001:3001"
     volumes:
-      - videos_data:/data/videos
+      - data:/data
 
   infer:
     build: ./infer
@@ -69,12 +69,13 @@ services:
     ports:
       - "8000:8000"
     volumes:
-      - videos_data:/data/videos
+      - data:/data:ro
 
   ui:
     build: ./ui
     environment:
-      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:3001}
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:3001} # для браузера
+      API_INTERNAL_URL: ${API_INTERNAL_URL:-http://api:3001} # для server-to-server
     depends_on:
       - api
     ports:
@@ -82,4 +83,4 @@ services:
 
 volumes:
   db_data:
-  videos_data:
+  data:

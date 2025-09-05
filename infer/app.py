@@ -1,10 +1,11 @@
 # infer/app.py
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from typing import List, Optional, Tuple, Iterator
 import os
 import cv2
 import numpy as np
+import uuid
 
 # --------- InsightFace ----------
 from insightface.app import FaceAnalysis
@@ -31,6 +32,20 @@ class InferResponse(BaseModel):
     last_t_ms: int
     detections: List[DetectionOut]
 
+class ImageInferRequest(BaseModel):
+    image_path: str
+    provider: str = "auto"
+    det_size: int = 640
+    return_embeddings: bool = True
+
+class ImageFaceOut(BaseModel):
+    bbox: List[float]           # [x,y,w,h] в [0..1]
+    det_score: float
+    embedding: Optional[List[float]] = None
+
+class ImageInferResponse(BaseModel):
+    faces: List[ImageFaceOut]
+    
 # ---- InsightFace singleton ----
 _face_app: Optional[FaceAnalysis] = None
 _ctx_id: int = -2               # маркер «ще не ініціалізовано»
@@ -168,3 +183,25 @@ def infer_video(req: InferRequest):
         last_t_ms=int(last_t_ms),
         detections=detections,
     )
+
+@app.post("/infer/image", response_model=ImageInferResponse)
+def infer_image(req: ImageInferRequest):
+    if not os.path.exists(req.image_path):
+        raise HTTPException(400, f"Image not found: {req.image_path}")
+
+    img = cv2.imread(req.image_path)
+    if img is None:
+        raise HTTPException(400, "Cannot read image")
+
+    fa = init_insightface(_ctx_from_provider(req.provider), (req.det_size, req.det_size))
+    h, w = img.shape[:2]
+    outs = []
+    for (x1,y1,x2,y2), emb, det_score in detect_faces_and_embed(img, fa, req.return_embeddings):
+        nx = _clip01(x1 / w); ny = _clip01(y1 / h)
+        nw = _clip01(max(1, x2 - x1) / w); nh = _clip01(max(1, y2 - y1) / h)
+        outs.append(ImageFaceOut(
+            bbox=[float(nx), float(ny), float(nw), float(nh)],
+            det_score=float(det_score),
+            embedding=(emb.tolist() if emb is not None else None)
+        ))
+    return ImageInferResponse(faces=outs)
