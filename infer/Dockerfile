@@ -27,6 +27,8 @@ RUN pip install --no-cache-dir "numpy<2"
 # ④ Емоції + timm (ДОДАНО timm)
 RUN pip install --no-cache-dir hsemotion==0.3.0 timm==0.9.16
 
+RUN pip install --no-cache-dir ultralytics>=8.2.0
+
 # Код
 COPY ./*.py ./
 

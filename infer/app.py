@@ -267,7 +267,7 @@ def detect_faces_and_embed(
 # ---- ACTIONS (Kinetics-400 via torchvision r2plus1d_18) ----
 ACTION_ENABLE = os.getenv("ACTION_ENABLE", "1") == "1"
 ACTION_MODEL = os.getenv("ACTION_MODEL", "r2plus1d_18")  # поки не перемикаємо, але залишимо для майбутнього
-ACTION_MIN_CONF = float(os.getenv("ACTION_MIN_CONF", "0.40")) # збільшити пізніше щоб пропускати менш впевнені дії
+ACTION_MIN_CONF = float(os.getenv("ACTION_MIN_CONF", "0.50"))
 ACTION_CLIP_LEN = int(os.getenv("ACTION_CLIP_LEN", "16"))
 ACTION_INPUT_SIZE = int(os.getenv("ACTION_INPUT_SIZE", "112"))
 ACTION_STRIDE = int(os.getenv("ACTION_STRIDE", "2"))  # рахувати кожен 2-й семпл
