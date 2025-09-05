@@ -1,3 +1,12 @@
+// ui/app/layout.tsx
+// import "../globals.css";
+import Nav from "../components/Nav";
+
+export const metadata = {
+  title: "FaceID PoC",
+  description: "Face/Emotion/Action PoC",
+};
+
 export default function RootLayout({
   children,
 }: {
@@ -5,16 +14,9 @@ export default function RootLayout({
 }) {
   return (
     <html lang="uk">
-      <body
-        style={{
-          fontFamily: "system-ui, sans-serif",
-          padding: 24,
-          maxWidth: 900,
-          margin: "0 auto",
-        }}
-      >
-        <h1>FaceID PoC</h1>
-        {children}
+      <body>
+        <Nav />
+        <main className="container">{children}</main>
       </body>
     </html>
   );

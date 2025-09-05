@@ -55,7 +55,7 @@ export default function VideoPage({ params }: { params: { id: string } }) {
 
   const loadPersons = async () => {
     const res = await fetch(`${API}/persons`);
-    setPersons(await res.json());
+    setPersons((await res.json())?.items || []);
   };
 
   const loadTasks = async () => {
@@ -151,10 +151,12 @@ function DetectionsTable({
   rows: Detection[];
   persons: Person[];
 }) {
+  console.log("rows");
   const byId = useMemo(
     () => new Map(persons.map((p) => [p.id, p.display_name])),
     [persons]
   );
+
   return (
     <div style={{ overflowX: "auto" }}>
       <table style={{ width: "100%", borderCollapse: "collapse" }}>
