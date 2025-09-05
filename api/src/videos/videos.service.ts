@@ -7,6 +7,15 @@ function toPgVector(arr: number[]): string {
   return "[" + arr.map((x) => Number(x).toFixed(6)).join(",") + "]";
 }
 
+type InferDetection = {
+  t_ms: number;
+  bbox: [number, number, number, number]; // НОРМАЛІЗОВАНІ [x, y, w, h]
+  embedding: number[] | null;
+  det_score?: number; // score від детектора облич
+  emotion?: { label: string; confidence: number } | null;
+  action?: { label: string; confidence: number } | null; // на майбутнє
+};
+
 type ProgressCb = (p: number, stage?: string) => Promise<void> | void;
 
 @Injectable()
@@ -54,8 +63,14 @@ export class VideosService {
 
   async getDetections(videoId: string) {
     const { rows } = await this.db.pool.query(
-      `SELECT id, t_ms, bbox, matched_person_id, match_confidence, emotion, action
-       FROM detection WHERE video_id = $1 ORDER BY t_ms ASC LIMIT 1000`,
+      `SELECT id, t_ms, bbox,
+              matched_person_id, match_confidence,
+              emotion, emotion_confidence,
+              action, action_confidence
+       FROM detection
+       WHERE video_id = $1
+       ORDER BY t_ms ASC
+       LIMIT 1000`,
       [videoId]
     );
     return rows;
@@ -84,13 +99,10 @@ export class VideosService {
 
     try {
       this.log.log(`process:infer_call id=${id} path=${video.path}`);
-      const out = await this.infer.inferVideo(video.path, 5); // low-FPS за умовчанням з ENV
-      const detections = out.detections as Array<{
-        t_ms: number;
-        bbox: [number, number, number, number];
-        embedding: number[];
-      }>;
-      const total = detections?.length ?? 0;
+      const out = await this.infer.inferVideo(video.path, 5);
+      const detections = (out.detections ?? []) as InferDetection[];
+
+      const total = detections.length;
       this.log.log(
         `process:infer_ok id=${id} frames=${
           out?.frames_processed ?? 0
@@ -103,11 +115,26 @@ export class VideosService {
       let insEmb = 0,
         insDet = 0,
         insRev = 0;
+
       for (let i = 0; i < total; i++) {
         const det = detections[i];
+
+        console.log("det: ", det);
+
+        // 1) Підготуємо дані емоцій/дій
+        const emotionLabel = det.emotion?.label ?? null;
+        const emotionConf = det.emotion?.confidence ?? null;
+        const actionLabel = det.action?.label ?? null; // поки буде null
+        const actionConf = det.action?.confidence ?? null; // поки буде null
+
+        // 2) Ембеддинг — пропускаємо детекції без ембеддингу (на всяк випадок)
+        if (!det.embedding || det.embedding.length === 0) {
+          this.log.warn(`process:skip_no_embedding t_ms=${det.t_ms}`);
+          continue;
+        }
         const embVec = toPgVector(det.embedding);
 
-        // nearest known
+        // 3) Пошук найближчої відомої особи
         const { rows: krows } = await this.db.pool.query(
           `SELECT person_id, id as fe_id, (1 - (embedding <=> $1::vector)) AS cosine_sim
            FROM face_embedding
@@ -124,18 +151,34 @@ export class VideosService {
           if (match_conf >= this.STRICT) matched_person_id = krows[0].person_id;
         }
 
+        // 4) Запис у face_embedding (quality_score ← det_score, якщо є)
         const feId = uuidv4();
         await this.db.pool.query(
           `INSERT INTO face_embedding (id, person_id, model, embedding, quality_score)
            VALUES ($1, $2, $3, $4::vector, $5)`,
-          [feId, matched_person_id, "arcface_512", embVec, null]
+          [
+            feId,
+            matched_person_id,
+            "arcface_512",
+            embVec,
+            det.det_score ?? null,
+          ]
         );
         insEmb++;
 
+        // 5) Запис у detection з емоціями/діями
         const detId = uuidv4();
         await this.db.pool.query(
-          `INSERT INTO detection (id, video_id, t_ms, bbox, embedding_id, matched_person_id, match_confidence)
-           VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7)`,
+          `INSERT INTO detection
+             (id, video_id, t_ms, bbox, embedding_id,
+              matched_person_id, match_confidence,
+              emotion, emotion_confidence,
+              action, action_confidence)
+           VALUES
+             ($1, $2, $3, $4::jsonb, $5,
+              $6, $7,
+              $8, $9,
+              $10, $11)`,
           [
             detId,
             id,
@@ -144,25 +187,32 @@ export class VideosService {
             feId,
             matched_person_id,
             match_conf,
+            emotionLabel,
+            emotionConf,
+            actionLabel,
+            actionConf,
           ]
         );
         insDet++;
 
+        // 6) review_task для слабких/невідомих збігів
         if (!matched_person_id || match_conf < this.STRICT) {
           await this.db.pool.query(
-            `INSERT INTO review_task (id, detection_id, status) VALUES ($1,$2,'open')`,
+            `INSERT INTO review_task (id, detection_id, status)
+             VALUES ($1, $2, 'open')`,
             [uuidv4(), detId]
           );
           insRev++;
         }
 
-        // прогрес від 20 до 95 по ходу вставок
+        // 7) прогрес
         if (i % 10 === 0 || i === total - 1) {
           const p = total ? 20 + Math.floor((75 * (i + 1)) / total) : 95;
           await this.setStageAndProgress(id, "db_write", p);
           report?.(p, "db_write");
         }
       }
+      // !
 
       await this.db.pool.query("UPDATE video SET status = $2 WHERE id = $1", [
         id,

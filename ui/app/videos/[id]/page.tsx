@@ -17,8 +17,19 @@ type Detection = {
   bbox: [number, number, number, number];
   matched_person_id: string | null;
   match_confidence: number | null;
-  emotion?: any;
+  // TODO
   action?: any;
+  emotion?:
+    | "neutral"
+    | "happy"
+    | "sad"
+    | "surprise"
+    | "fear"
+    | "disgust"
+    | "anger"
+    | "contempt"
+    | null;
+  emotion_confidence?: number | null;
 };
 
 type Person = { id: string; display_name: string; embeddings_count: number };
@@ -397,6 +408,17 @@ function VideoWithBoxes({
     bbox: [number, number, number, number];
     matched_person_id: string | null;
     match_confidence: number | null;
+    emotion?:
+      | "neutral"
+      | "happy"
+      | "sad"
+      | "surprise"
+      | "fear"
+      | "disgust"
+      | "anger"
+      | "contempt"
+      | null;
+    emotion_confidence?: number | null;
   }>;
   persons: Array<{ id: string; display_name: string }>;
 }) {
@@ -437,6 +459,53 @@ function VideoWithBoxes({
       (rect.width / video.videoWidth) * video.videoHeight || rect.height || 0
     );
   };
+
+  const EMOJI: Record<NonNullable<Detection["emotion"]>, string> = {
+    neutral: "😐",
+    happy: "😊",
+    sad: "😢",
+    surprise: "😮",
+    fear: "😨",
+    disgust: "🤢",
+    anger: "😠",
+    contempt: "😏",
+  };
+
+  function emotionColors(e: NonNullable<Detection["emotion"]>): {
+    bg: string;
+    fg: string;
+  } {
+    const colors = {
+      happy: { bg: "rgba(22,163,74,0.95)", fg: "#fff" },
+      sad: { bg: "rgba(37,99,235,0.95)", fg: "#fff" },
+      surprise: { bg: "rgba(168,85,247,0.95)", fg: "#fff" },
+      fear: { bg: "rgba(79,70,229,0.95)", fg: "#fff" },
+      disgust: { bg: "rgba(16,185,129,0.95)", fg: "#fff" },
+      anger: { bg: "rgba(220,38,38,0.95)", fg: "#fff" },
+      contempt: { bg: "rgba(234,179,8,0.95)", fg: "#111" },
+      neutral: { bg: "rgba(107,114,128,0.95)", fg: "#fff" },
+    };
+
+    return colors[e] ?? colors.neutral;
+  }
+
+  function roundRect(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    r: number
+  ) {
+    const rr = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rr, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rr);
+    ctx.arcTo(x + w, y + h, x, y + h, rr);
+    ctx.arcTo(x, y + h, x, y, rr);
+    ctx.arcTo(x, y, x + w, y, rr);
+    ctx.closePath();
+  }
 
   useEffect(() => {
     const video = videoRef.current;
@@ -482,7 +551,6 @@ function VideoWithBoxes({
         "12px ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
       ctx.textBaseline = "top";
 
-      // !
       for (const det of current) {
         const [a, b, c, d_] = det.bbox as [number, number, number, number];
 
@@ -498,27 +566,15 @@ function VideoWithBoxes({
 
         let x: number, y: number, ww: number, hh: number;
 
-        if (looksNormalized) {
-          // Нормалізовані [x, y, w, h] у частках
-          x = a * cw;
-          y = b * ch;
-          ww = c * cw;
-          hh = d_ * ch;
-        } else {
-          // Піксельні: або [x, y, w, h], або [x1, y1, x2, y2]
-          const isXYXY = c > a && d_ > b && c <= vw + 4 && d_ <= vh + 4;
-          if (isXYXY) {
-            x = a * sx;
-            y = b * sy;
-            ww = (c - a) * sx;
-            hh = (d_ - b) * sy;
-          } else {
-            x = a * sx;
-            y = b * sy;
-            ww = c * sx;
-            hh = d_ * sy;
-          }
+        if (!looksNormalized) {
+          continue;
         }
+
+        // Нормалізовані [x, y, w, h] у частках
+        x = a * cw;
+        y = b * ch;
+        ww = c * cw;
+        hh = d_ * ch;
 
         // Clamp у межі canvas (бокси можуть виходити за 0..1)
         x = Math.max(-ww, Math.min(x, cw));
@@ -554,9 +610,37 @@ function VideoWithBoxes({
         ctx.fillRect(lx, ly, boxW, boxH);
         ctx.fillStyle = "white";
         ctx.fillText(label, lx + padX, ly + padY);
-      }
+        if (det.emotion) {
+          const e = det.emotion as NonNullable<Detection["emotion"]>;
+          const conf = det.emotion_confidence ?? null;
+          const emoji = EMOJI[e] || "";
+          const text =
+            conf != null
+              ? `${emoji} ${e} ${(conf as number).toFixed(2)}`
+              : `${emoji} ${e}`;
 
-      // !
+          // розмір тексту
+          const padX2 = 6;
+          const padY2 = 3;
+          const textW2 = ctx.measureText(text).width;
+          const chipW = Math.ceil(textW2 + padX2 * 2);
+          const chipH = 18;
+
+          // позиція: правий верхній кут bbox
+          const cx = Math.max(0, Math.min(x + ww - chipW, w - chipW));
+          const cy = Math.max(0, Math.min(y, h - chipH));
+
+          const { bg, fg } = emotionColors(e);
+
+          ctx.save();
+          roundRect(ctx, cx, cy, chipW, chipH, 6);
+          ctx.fillStyle = bg;
+          ctx.fill();
+          ctx.fillStyle = fg;
+          ctx.fillText(text, cx + padX2, cy + padY2);
+          ctx.restore();
+        }
+      }
 
       raf = requestAnimationFrame(draw);
     };

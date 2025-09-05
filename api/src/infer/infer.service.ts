@@ -22,7 +22,11 @@ export class InferService {
       const res = await fetch(`${this.base}/infer/video`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ video_path: videoPath, fps_sample: fpsSample }),
+        body: JSON.stringify({
+          video_path: videoPath,
+          fps_sample: fpsSample,
+          return_emotions: true,
+        }),
       });
 
       if (!res.ok) {
