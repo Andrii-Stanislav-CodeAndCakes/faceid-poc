@@ -25,7 +25,9 @@ export class InferService {
         body: JSON.stringify({
           video_path: videoPath,
           fps_sample: fpsSample,
+          return_embeddings: true,
           return_emotions: true,
+          return_actions: true,
         }),
       });
 

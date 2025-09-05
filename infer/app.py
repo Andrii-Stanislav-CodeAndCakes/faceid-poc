@@ -5,9 +5,18 @@ from typing import List, Optional, Tuple, Iterator, Literal
 import os
 import cv2
 import numpy as np
+from collections import deque
+import logging
+
 
 # --------- InsightFace ----------
 from insightface.app import FaceAnalysis
+
+log = logging.getLogger("infer")
+
+DEBUG = os.getenv("DEBUG", "0") == "1"
+
+# --------- ACTIONS ----------
 
 EMOTION_ENABLE = os.getenv("EMOTION_ENABLE", "1") == "1"
 EMOTION_MODEL = os.getenv("EMOTION_MODEL", "enet_b0_8_best_afew")
@@ -19,6 +28,11 @@ EmotionLabel = Literal[
     "neutral", "happy", "sad", "surprise", "fear", "disgust", "anger", "contempt"
 ]
 
+class ActionOut(BaseModel):
+    label: str
+    confidence: float
+
+
 class EmotionOut(BaseModel):
     label: EmotionLabel
     confidence: float
@@ -29,6 +43,7 @@ class DetectionOut(BaseModel):
     embedding: Optional[List[float]] = None # 512 floats
     det_score: Optional[float] = None
     emotion: Optional[EmotionOut] = None
+    action: Optional[ActionOut] = None
 
 class InferResponse(BaseModel):
     fps_real: float
@@ -43,6 +58,7 @@ class InferRequest(BaseModel):
     provider: str = Field("auto", description="auto | cpu | cuda")
     return_embeddings: bool = Field(True, description="Чи повертати ембедінги (512).")
     return_emotions: bool = Field(False, description="Чи обчислювати емоції.")
+    return_actions: bool = Field(False, description="Чи обчислювати дію (action).") 
 
 class ImageInferRequest(BaseModel):
     image_path: str
@@ -248,6 +264,106 @@ def detect_faces_and_embed(
 
     return out
 
+# ---- ACTIONS (Kinetics-400 via torchvision r2plus1d_18) ----
+ACTION_ENABLE = os.getenv("ACTION_ENABLE", "1") == "1"
+ACTION_MODEL = os.getenv("ACTION_MODEL", "r2plus1d_18")  # поки не перемикаємо, але залишимо для майбутнього
+ACTION_MIN_CONF = float(os.getenv("ACTION_MIN_CONF", "0.40")) # збільшити пізніше щоб пропускати менш впевнені дії
+ACTION_CLIP_LEN = int(os.getenv("ACTION_CLIP_LEN", "16"))
+ACTION_INPUT_SIZE = int(os.getenv("ACTION_INPUT_SIZE", "112"))
+ACTION_STRIDE = int(os.getenv("ACTION_STRIDE", "2"))  # рахувати кожен 2-й семпл
+
+_action_model = None
+_action_labels = None
+_action_frames = deque(maxlen=ACTION_CLIP_LEN)
+_action_frame_i = 0
+
+def _ensure_action_model_loaded():
+    """Завантажити r2plus1d_18 і зробити короткий warmup, щоб ловити помилки одразу."""
+    try:
+        import torch
+        model, labels = _get_action_model()
+        with torch.no_grad():
+            d = ACTION_INPUT_SIZE
+            t = ACTION_CLIP_LEN
+            dummy = torch.zeros(1, 3, t, d, d)
+            _ = model(dummy)  # warmup
+        if DEBUG:
+            n = len(labels) if labels else "?"
+            log.info(f"[action] model ready: r2plus1d_18, classes={n}")
+    except Exception as e:
+        log.exception("action:model_load_failed")
+        raise
+
+
+_action_weights = None
+
+def _get_action_model():
+    """
+    Завантажуємо torchvision r2plus1d_18 (Kinetics-400) та категорії з weights.meta["categories"].
+    Працює на CPU.
+    """
+    global _action_model, _action_labels
+    if _action_model is not None:
+        return _action_model, _action_labels
+
+    import torch
+    from torchvision.models.video import r2plus1d_18, R2Plus1D_18_Weights
+
+    weights = R2Plus1D_18_Weights.KINETICS400_V1
+    model = r2plus1d_18(weights=weights)
+    model.eval()
+    _action_model = model
+    # meta може бути порожнім або без ключів mean/std у деяких версіях torchvision
+    meta = getattr(weights, "meta", {}) or {}
+    _action_labels = meta.get("categories") or meta.get("classes") or None
+    # збережемо weights для подальшого використання у препроцесі
+    global _action_weights
+    _action_weights = weights
+    return _action_model, _action_labels
+
+
+def _action_push_frame(frame_bgr: np.ndarray):
+    """Покласти фрейм у буфер (RGB, 112x112)."""
+    rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
+    img = cv2.resize(rgb, (ACTION_INPUT_SIZE, ACTION_INPUT_SIZE), interpolation=cv2.INTER_LINEAR)
+    _action_frames.append(img)
+
+def _action_predict_if_ready() -> Optional[Tuple[str, float]]:
+    """Якщо у буфері є ACTION_CLIP_LEN кадрів — повернути (label, conf), інакше None."""
+    if not ACTION_ENABLE or len(_action_frames) < ACTION_CLIP_LEN:
+        return None
+
+    import torch
+    from torchvision.models.video import R2Plus1D_18_Weights
+
+    model, labels = _get_action_model()
+    # використовуй вже завантажені weights, або падни на дефолтні
+    weights = _action_weights or R2Plus1D_18_Weights.KINETICS400_V1
+    meta = getattr(weights, "meta", {}) or {}
+
+    clip = np.stack(list(_action_frames), axis=0)  # [T,H,W,C], RGB uint8
+    x = torch.from_numpy(clip).permute(3, 0, 1, 2).unsqueeze(0).float() / 255.0  # [1,3,T,H,W]
+
+    # Надійний fallback: якщо в meta немає mean/std — беремо стандарт Kinetics-400
+    mean_list = meta.get("mean", [0.43216, 0.394666, 0.37645])
+    std_list  = meta.get("std",  [0.22803, 0.22145, 0.216989])
+    mean = torch.tensor(mean_list, dtype=x.dtype).view(1, 3, 1, 1, 1)
+    std  = torch.tensor(std_list,  dtype=x.dtype).view(1, 3, 1, 1, 1)
+    x = (x - mean) / std
+
+
+    with torch.no_grad():
+        logits = model(x)
+        probs = logits.softmax(dim=1)[0].cpu().numpy()
+
+    idx = int(probs.argmax())
+    conf = float(probs[idx])
+    if conf < ACTION_MIN_CONF:
+        return None
+
+    label = labels[idx] if labels and 0 <= idx < len(labels) else f"class_{idx}"
+    return label, conf
+
 # ---- ендпоїнти ----
 # --- health ---
 @app.get("/health")
@@ -272,9 +388,37 @@ def infer_video(req: InferRequest):
     last_t_ms = 0
     fps_real = cap.get(cv2.CAP_PROP_FPS) or 25.0
 
+    action_current: Optional[Tuple[str, float]] = None
+    if req.return_actions and ACTION_ENABLE:
+        global _action_frame_i
+        _action_frames.clear()
+        _action_frame_i = 0
+        
+        try:
+            _ensure_action_model_loaded()
+        except Exception:
+            # Якщо модель не завантажилась — працюємо без дій, але не падаємо всім сервісом
+            pass
+
     try:
         for _, t_ms, frame in iter_sampled_frames(cap, req.fps_sample):
             h, w = frame.shape[:2]
+
+            if req.return_actions and ACTION_ENABLE:
+                _action_push_frame(frame)
+                if (_action_frame_i % max(1, ACTION_STRIDE)) == 0:
+                    try:
+                        maybe = _action_predict_if_ready()
+                        if maybe is not None:
+                            action_current = maybe   # ← лише оновлюємо
+                            if DEBUG:
+                                log.info(f"[action] t={t_ms} label={maybe[0]} conf={maybe[1]:.3f}")
+                    except Exception:
+                        if DEBUG:
+                            log.exception("action:predict_failed")
+                        pass
+                _action_frame_i += 1
+    
             for (x1, y1, x2, y2), emb, det_score, emo in detect_faces_and_embed(
                 frame, fa, req.return_embeddings, return_emotion=req.return_emotions
             ):
@@ -291,6 +435,7 @@ def infer_video(req: InferRequest):
                         embedding=(emb.tolist() if emb is not None else None),
                         det_score=det_score,
                         emotion=None if emo is None else EmotionOut(label=emo[0], confidence=emo[1]),
+                        action=None if action_current is None else ActionOut(label=action_current[0], confidence=action_current[1]),
                     )
                 )
             frames_processed += 1

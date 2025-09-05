@@ -58,8 +58,13 @@ services:
   infer:
     build: ./infer
     environment:
+      DEBUG: "1"
       LOG_LEVEL: DEBUG
-      LOG_EVERY_N_FRAMES: 25 # логувати кожен 25-й кадр
+      ACTION_ENABLE: "1"
+      ACTION_MIN_CONF: "0.35"
+      ACTION_CLIP_LEN: "16"
+      ACTION_INPUT_SIZE: "112"
+      ACTION_STRIDE: "2"
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/healthz"]
       interval: 10s

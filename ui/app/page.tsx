@@ -91,6 +91,10 @@ function StatusPoller({
           if (json.status === "done" || json.status === "failed") {
             clearInterval(timer);
           }
+
+          if (json.status === "done") {
+            window.location.href = `/videos/${id}`;
+          }
         }
       } catch {
         // ігноруємо разові помилки мережі, поллер продовжить

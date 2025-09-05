@@ -11,14 +11,15 @@ type Video = {
   stage?: string;
   progress?: number;
 };
+
 type Detection = {
   id: string;
   t_ms: number;
   bbox: [number, number, number, number];
   matched_person_id: string | null;
   match_confidence: number | null;
-  // TODO
-  action?: any;
+  action?: string;
+  action_confidence?: number | null;
   emotion?:
     | "neutral"
     | "happy"
@@ -419,6 +420,8 @@ function VideoWithBoxes({
       | "contempt"
       | null;
     emotion_confidence?: number | null;
+    action?: string;
+    action_confidence?: number | null;
   }>;
   persons: Array<{ id: string; display_name: string }>;
 }) {
@@ -529,12 +532,6 @@ function VideoWithBoxes({
         return;
       }
 
-      // Масштаби: відео натуральне -> розміри canvas
-      const vw = v.videoWidth || 1;
-      const vh = v.videoHeight || 1;
-      const sx = w / vw;
-      const sy = h / vh;
-
       // Вибираємо детеки близькі за часом
       const nowMs = (v.currentTime || 0) * 1000;
       const k = Math.round(nowMs / bucketed.windowMs);
@@ -557,9 +554,6 @@ function VideoWithBoxes({
         // Розміри canvas
         const cw = w,
           ch = h;
-        // Масштаби відео->canvas (для піксельних bbox)
-        const sx = cw / vw,
-          sy = ch / vh;
 
         // Евристика формату bbox
         const looksNormalized = [a, b, c, d_].every((v) => Math.abs(v) <= 1.5);
@@ -639,6 +633,26 @@ function VideoWithBoxes({
           ctx.fillStyle = fg;
           ctx.fillText(text, cx + padX2, cy + padY2);
           ctx.restore();
+        }
+
+        if (det.action) {
+          const actionText = `${det.action} ${det.action_confidence?.toFixed(
+            2
+          )}`;
+
+          // розмір тексту
+          const padX2 = 6;
+          const padY2 = 3;
+
+          const chipH = 18;
+          const textW2 = ctx.measureText(actionText).width;
+          const chipW = Math.ceil(textW2 + padX2 * 2);
+
+          // позиція: правий нижній кут bbox
+          const cx = Math.max(0, Math.min(x + ww - chipW, w - chipW));
+          const cy = Math.max(0, Math.min(y + hh, h - chipH));
+
+          ctx?.fillText(actionText, cx + padX2, cy + padY2);
         }
       }
 

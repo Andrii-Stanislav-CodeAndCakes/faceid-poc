@@ -63,14 +63,20 @@ export class VideosService {
 
   async getDetections(videoId: string) {
     const { rows } = await this.db.pool.query(
-      `SELECT id, t_ms, bbox,
-              matched_person_id, match_confidence,
-              emotion, emotion_confidence,
-              action, action_confidence
-       FROM detection
-       WHERE video_id = $1
-       ORDER BY t_ms ASC
-       LIMIT 1000`,
+      `SELECT
+        id,
+        t_ms::bigint                 AS t_ms,
+        bbox::jsonb                  AS bbox,
+        matched_person_id,
+        (match_confidence)::float8   AS match_confidence,
+        emotion,
+        (emotion_confidence)::float8 AS emotion_confidence,
+        action,
+        (action_confidence)::float8  AS action_confidence
+     FROM detection
+     WHERE video_id = $1
+     ORDER BY t_ms ASC
+     LIMIT 1000`,
       [videoId]
     );
     return rows;
@@ -170,15 +176,15 @@ export class VideosService {
         const detId = uuidv4();
         await this.db.pool.query(
           `INSERT INTO detection
-             (id, video_id, t_ms, bbox, embedding_id,
+           (id, video_id, t_ms, bbox, embedding_id,
               matched_person_id, match_confidence,
               emotion, emotion_confidence,
               action, action_confidence)
-           VALUES
-             ($1, $2, $3, $4::jsonb, $5,
-              $6, $7,
-              $8, $9,
-              $10, $11)`,
+          VALUES
+            ($1, $2, $3, $4::jsonb, $5,
+              $6, $7::float8,
+              $8, $9::float8,
+              $10, $11::float8)`,
           [
             detId,
             id,
@@ -212,7 +218,6 @@ export class VideosService {
           report?.(p, "db_write");
         }
       }
-      // !
 
       await this.db.pool.query("UPDATE video SET status = $2 WHERE id = $1", [
         id,
