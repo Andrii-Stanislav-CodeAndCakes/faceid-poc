@@ -84,7 +84,7 @@ export class VideosService {
 
     try {
       this.log.log(`process:infer_call id=${id} path=${video.path}`);
-      const out = await this.infer.inferVideo(video.path, 2); // low-FPS за умовчанням з ENV
+      const out = await this.infer.inferVideo(video.path, 5); // low-FPS за умовчанням з ENV
       const detections = out.detections as Array<{
         t_ms: number;
         bbox: [number, number, number, number];

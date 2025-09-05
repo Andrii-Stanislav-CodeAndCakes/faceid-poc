@@ -1,170 +1,170 @@
-import os, time, logging, base64, tempfile, subprocess, glob
-from typing import Optional, List, Dict, Any
+# infer/app.py
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel, Field
+from typing import List, Optional, Tuple, Iterator
+import os
 import cv2
 import numpy as np
-import insightface
-from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
 
-# -------- logging setup --------
-LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
-logging.basicConfig(level=LOG_LEVEL, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-log = logging.getLogger("infer")
+# --------- InsightFace ----------
+from insightface.app import FaceAnalysis
 
-app = FastAPI()
+app = FastAPI(title="Infer Service")
 
-# lazy model
-_face_app = None
-def ensure_model():
-    global _face_app
-    if _face_app is None:
-        t0 = time.time()
-        log.info("model:loading name=buffalo_l providers=CPU")
-        try:
-            fa = insightface.app.FaceAnalysis(name="buffalo_l")
-            fa.prepare(ctx_id=-1, det_size=(640, 640))
-            _face_app = fa
-            log.info(f"model:ready det_size=(640,640) load_ms={(time.time()-t0)*1000:.0f}")
-        except Exception as e:
-            log.exception("model:load_failed")
-            raise HTTPException(status_code=503, detail=f"model_not_ready:{type(e).__name__}")
+# ---- Pydantic models ----
+class InferRequest(BaseModel):
+    video_path: str
+    fps_sample: float = Field(5, ge=0, description="Скільки кадрів на секунду семплити (0 = кожен кадр).")
+    det_size: int = Field(640, description="Розмір детектора InsightFace (детектор ресайзниться у квадрат det_size).")
+    provider: str = Field("auto", description="auto | cpu | cuda")
+    return_embeddings: bool = Field(True, description="Чи повертати ембедінги (512).")
+
+class DetectionOut(BaseModel):
+    t_ms: int
+    bbox: List[float]            # [x, y, w, h] у [0..1]
+    embedding: Optional[List[float]] = None
+    det_score: Optional[float] = None
+
+class InferResponse(BaseModel):
+    fps_real: float
+    frames_processed: int
+    last_t_ms: int
+    detections: List[DetectionOut]
+
+# ---- InsightFace singleton ----
+_face_app: Optional[FaceAnalysis] = None
+_ctx_id: int = -2               # маркер «ще не ініціалізовано»
+_det_size_cached: Tuple[int,int] = (0, 0)
+
+def _ctx_from_provider(provider: str) -> int:
+    provider = (provider or "auto").lower()
+    if provider == "cpu":
+        return -1
+    if provider == "cuda":
+        return 0
+    # auto
+    env = os.getenv("INFER_DEVICE", "").lower()
+    if env == "cuda":
+        return 0
+    return -1
+
+def init_insightface(ctx_id: int, det_size: Tuple[int,int]) -> FaceAnalysis:
+    global _face_app, _ctx_id, _det_size_cached
+    if _face_app is None or _ctx_id != ctx_id or _det_size_cached != det_size:
+        fa = FaceAnalysis(name="buffalo_l")   # має детектор + ембедер
+        fa.prepare(ctx_id=ctx_id, det_size=det_size)
+        _face_app = fa
+        _ctx_id = ctx_id
+        _det_size_cached = det_size
     return _face_app
 
-class InferVideoRequest(BaseModel):
-    video_path: str
-    fps_sample: Optional[int] = 5
+# ---- утиліти ----
+def iter_sampled_frames(cap: cv2.VideoCapture, fps_sample: float) -> Iterator[Tuple[int, int, np.ndarray]]:
+    """
+    Yield (abs_frame_idx, t_ms, frame) з правильним абсолютним часом кадру.
+    Використовує POS_MSEC якщо доступний (VFR-safe), інакшеfallback через abs_idx/fps.
+    """
+    fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+    if fps_sample and fps_sample > 0:
+        step = max(1, int(round(fps / fps_sample)))
+    else:
+        step = 1
 
-class UploadVideoRequest(BaseModel):
-    data_b64: str
-    fps_sample: Optional[int] = 5
+    while True:
+        # пропускаємо step-1 кадрів якнайдешевше
+        for _ in range(step - 1):
+            if not cap.grab():
+                return
 
-@app.get("/healthz")
-async def healthz():
-    return {"ok": True, "model_loaded": _face_app is not None}
+        # читаємо потрібний кадр
+        if not cap.grab():
+            return
+        abs_idx = int(cap.get(cv2.CAP_PROP_POS_FRAMES)) - 1
+        ok, frame = cap.retrieve()
+        if not ok:
+            return
 
-# -------- helpers --------
-LOG_EVERY_N_FRAMES = int(os.getenv("LOG_EVERY_N_FRAMES", "50"))
+        pos_msec = cap.get(cv2.CAP_PROP_POS_MSEC)
+        if pos_msec and pos_msec > 0:
+            t_ms = int(round(pos_msec))
+        else:
+            fps_val = fps if fps > 1e-6 else 25.0
+            t_ms = int(round(abs_idx * 1000.0 / fps_val))
 
-def extract_embedding(fa, face, frame=None):
-    emb = getattr(face, "embedding", None)
-    if emb is None:
-        emb = getattr(face, "normed_embedding", None)
-    if emb is None and frame is not None and hasattr(face, "calc_embedding"):
-        try:
-            rec = fa.models.get("recognition")
-            if rec is not None:
-                emb = face.calc_embedding(rec, frame)
-        except Exception:
-            emb = None
-    if isinstance(emb, np.ndarray):
-        emb = emb.astype(float).tolist()
-    elif emb is not None:
-        emb = [float(x) for x in emb]
-    return emb
+        yield abs_idx, t_ms, frame
 
-def run_faces_on_frames(fa, frames: List[np.ndarray], fps: float, stride: int, frames_total: int) -> Dict[str, Any]:
-    dets: List[Dict[str, Any]] = []
-    t0 = time.time()
-    for i, frame in enumerate(frames):
-        if LOG_EVERY_N_FRAMES and i % LOG_EVERY_N_FRAMES == 0:
-            log.debug(f"infer:frame i={i}/{len(frames)}")
-        h, w = frame.shape[:2]
-        faces = fa.get(frame)
-        if LOG_EVERY_N_FRAMES and i % LOG_EVERY_N_FRAMES == 0:
-            log.debug(f"infer:faces i={i} count={len(faces)}")
-        t_ms = int((i / max(fps, 1.0)) * 1000.0)
-        for f in faces:
-            x1, y1, x2, y2 = [int(v) for v in f.bbox]
-            bbox_norm = [x1 / w, y1 / h, (x2 - x1) / w, (y2 - y1) / h]
-            emb = extract_embedding(fa, f, frame)
-            dets.append({"t_ms": t_ms, "bbox": bbox_norm, "embedding": emb})
-    log.info(f"infer:frames_processed={len(frames)} detections={len(dets)} dur_ms={(time.time()-t0)*1000:.0f}")
-    return {
-        "fps": fps,
-        "frames_total": frames_total,
-        "frames_processed": len(frames),
-        "stride": stride,
-        "detections": dets,
-    }
+def _clip01(x: float) -> float:
+    return 0.0 if x < 0.0 else (1.0 if x > 1.0 else x)
 
-async def infer_video_ffmpeg(video_path: str, fps_sample: Optional[int], fa=None) -> Dict[str, Any]:
-    if not os.path.exists(video_path):
-        log.warning(f"ffmpeg:path_not_found path={video_path}")
-        raise HTTPException(status_code=400, detail=f"Cannot open video: {video_path}")
-    if fa is None:
-        fa = ensure_model()
-    with tempfile.TemporaryDirectory() as td:
-        outdir = os.path.join(td, "frames")
-        os.makedirs(outdir, exist_ok=True)
-        fps = fps_sample or 5
-        log.info(f"ffmpeg:extract start path={video_path} fps={fps}")
-        t0 = time.time()
-        cmd = [
-            "ffmpeg","-hide_banner","-loglevel","error","-y",
-            "-i", video_path, "-vf", f"fps={fps}", os.path.join(outdir, "%06d.jpg")
-        ]
-        subprocess.run(cmd, check=True)
-        frames = []
-        for fp in sorted(glob.glob(os.path.join(outdir, "*.jpg"))):
-            img = cv2.imread(fp)
-            if img is not None:
-                frames.append(img)
-        log.info(f"ffmpeg:extract done frames={len(frames)} dur_ms={(time.time()-t0)*1000:.0f}")
-        return run_faces_on_frames(fa, frames, fps=fps, stride=1, frames_total=len(frames))
+# ---- основна ф-я детекції ----
+def detect_faces_and_embed(frame: np.ndarray, fa: FaceAnalysis, return_embeddings: bool) -> List[Tuple[Tuple[int,int,int,int], Optional[np.ndarray], float]]:
+    """
+    Повертає список ((x1,y1,x2,y2), embedding|None, det_score)
+    bbox у пікселях, embedding — 512 float32 (нормалізований у InsightFace).
+    """
+    faces = fa.get(frame)  # BGR очікується — OpenCV якраз BGR
+    out = []
+    for f in faces:
+        x1, y1, x2, y2 = f.bbox.astype(int).tolist()
+        emb = None
+        if return_embeddings:
+            # у FaceAnalysis є .normed_embedding (краще) або .embedding
+            if hasattr(f, "normed_embedding") and f.normed_embedding is not None:
+                emb = f.normed_embedding.astype(np.float32)
+            else:
+                emb = f.embedding.astype(np.float32) if getattr(f, "embedding", None) is not None else None
+        score = float(getattr(f, "det_score", 0.0))
+        out.append(((x1, y1, x2, y2), emb, score))
+    return out
 
-# -------- endpoints --------
-@app.post("/infer/video")
-async def infer_video(req: InferVideoRequest) -> Dict[str, Any]:
-    t0 = time.time()
-    log.info(f"/infer/video start path={req.video_path} fps_sample={req.fps_sample}")
+# ---- ендпоїнти ----
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+
+@app.post("/infer/video", response_model=InferResponse)
+def infer_video(req: InferRequest):
+    if not os.path.exists(req.video_path):
+        raise HTTPException(status_code=400, detail=f"Video not found: {req.video_path}")
+
+    cap = cv2.VideoCapture(req.video_path)
+    if not cap.isOpened():
+        raise HTTPException(status_code=400, detail="Cannot open video")
+
+    ctx_id = _ctx_from_provider(req.provider)
+    fa = init_insightface(ctx_id=ctx_id, det_size=(req.det_size, req.det_size))
+
+    detections: List[DetectionOut] = []
+    frames_processed = 0
+    last_t_ms = 0
+    fps_real = cap.get(cv2.CAP_PROP_FPS) or 25.0
+
     try:
-        if not os.path.exists(req.video_path):
-            raise HTTPException(status_code=400, detail=f"Cannot open video: {req.video_path}")
+        for _, t_ms, frame in iter_sampled_frames(cap, req.fps_sample):
+            h, w = frame.shape[:2]
+            for (x1, y1, x2, y2), emb, det_score in detect_faces_and_embed(frame, fa, req.return_embeddings):
+                # нормалізація bbox -> [x, y, w, h] у 0..1
+                nx = _clip01(x1 / w)
+                ny = _clip01(y1 / h)
+                nw = _clip01(max(1, x2 - x1) / w)
+                nh = _clip01(max(1, y2 - y1) / h)
 
-        cap = cv2.VideoCapture(req.video_path)
-        if not cap.isOpened():
-            log.warning("opencv:cannot_open falling_back=ffmpeg")
-            return await infer_video_ffmpeg(req.video_path, req.fps_sample)
-
-        fa = ensure_model()
-        fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
-        stride = max(1, int(round((fps or 25.0) / float(req.fps_sample or 5))))
-        frames, idx = [], 0
-        while True:
-            ret, frame = cap.read()
-            if not ret:
-                break
-            if idx % stride == 0:
-                frames.append(frame)
-            idx += 1
+                detections.append(
+                    DetectionOut(
+                        t_ms=int(t_ms),
+                        bbox=[float(nx), float(ny), float(nw), float(nh)],
+                        embedding=(emb.tolist() if emb is not None else None),
+                        det_score=det_score,
+                    )
+                )
+            frames_processed += 1
+            last_t_ms = t_ms
+    finally:
         cap.release()
-        resp = run_faces_on_frames(fa, frames, fps=fps, stride=stride, frames_total=idx)
-        log.info(f"/infer/video ok dur_ms={(time.time()-t0)*1000:.0f}")
-        return resp
-    except HTTPException:
-        log.info(f"/infer/video http_error dur_ms={(time.time()-t0)*1000:.0f}")
-        raise
-    except Exception:
-        log.exception("/infer/video failed")
-        raise HTTPException(status_code=500, detail="infer_error")
 
-@app.post("/infer/upload")
-async def infer_upload(req: UploadVideoRequest) -> Dict[str, Any]:
-    t0 = time.time()
-    log.info(f"/infer/upload start fps_sample={req.fps_sample}")
-    try:
-        fa = ensure_model()
-        raw = base64.b64decode(req.data_b64)
-        with tempfile.TemporaryDirectory() as td:
-            vpath = os.path.join(td, "in.mp4")
-            with open(vpath, "wb") as f:
-                f.write(raw)
-            resp = await infer_video_ffmpeg(vpath, req.fps_sample, fa)
-            log.info(f"/infer/upload ok dur_ms={(time.time()-t0)*1000:.0f}")
-            return resp
-    except HTTPException:
-        log.info(f"/infer/upload http_error dur_ms={(time.time()-t0)*1000:.0f}")
-        raise
-    except Exception:
-        log.exception("/infer/upload failed")
-        raise HTTPException(status_code=500, detail="infer_error")
+    return InferResponse(
+        fps_real=float(fps_real),
+        frames_processed=frames_processed,
+        last_t_ms=int(last_t_ms),
+        detections=detections,
+    )

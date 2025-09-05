@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 
 // @ts-ignore
 const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001";
@@ -92,6 +92,15 @@ export default function VideoPage({ params }: { params: { id: string } }) {
       <a href="/videos">← До списку</a>
       <h1>Відео {video?.filename || id}</h1>
 
+      <section>
+        <h2>Превʼю</h2>
+        <VideoWithBoxes
+          src={`${API}/videos/${id}/stream`}
+          detections={detections}
+          persons={persons}
+        />
+      </section>
+
       {video && (
         <div style={{ display: "flex", gap: 12, alignItems: "center" }}>
           <StatusBadge status={video.status} stage={video.stage} />
@@ -113,7 +122,7 @@ export default function VideoPage({ params }: { params: { id: string } }) {
         )}
       </section>
 
-      <section>
+      {/* <section>
         <h2>Unknowns (review)</h2>
         <UnknownsPanel
           tasks={tasks}
@@ -125,7 +134,7 @@ export default function VideoPage({ params }: { params: { id: string } }) {
             await Promise.all([load(), loadTasks()]);
           }}
         />
-      </section>
+      </section> */}
 
       <section>
         <h2>Детекції</h2>
@@ -373,3 +382,232 @@ const card: React.CSSProperties = {
   borderRadius: 12,
   padding: 12,
 };
+
+function VideoWithBoxes({
+  src,
+  detections,
+  persons,
+}: {
+  src: string;
+  detections: Array<{
+    id: string;
+    t_ms: number;
+    bbox: [number, number, number, number];
+    matched_person_id: string | null;
+    match_confidence: number | null;
+  }>;
+  persons: Array<{ id: string; display_name: string }>;
+}) {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  // Зручна мапа personId -> name
+  const nameById = useMemo(
+    () => new Map(persons.map((p) => [p.id, p.display_name])),
+    [persons]
+  );
+
+  // Індекс детекцій по тайм-баферам (200ms)
+  const bucketed = useMemo(() => {
+    const buckets = new Map<number, typeof detections>();
+    const w = 200; // мс
+    for (const d of detections) {
+      const k = Math.round(d.t_ms / w);
+      const arr = buckets.get(k);
+      if (arr) arr.push(d);
+      else buckets.set(k, [d]);
+    }
+    return { buckets, windowMs: w };
+  }, [detections]);
+
+  // Актуалізація розмірів canvas під відео
+  const fitCanvas = () => {
+    const video = videoRef.current;
+    const canvas = canvasRef.current;
+    const container = containerRef.current;
+    if (!video || !canvas || !container) return;
+
+    // Реальні пікселі DOM-елемента (відповідає тому, що бачить користувач)
+    const rect = container.getBoundingClientRect();
+    canvas.width = Math.floor(rect.width);
+    canvas.height = Math.floor(
+      (rect.width / video.videoWidth) * video.videoHeight || rect.height || 0
+    );
+  };
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+
+    let raf = 0;
+    const canvas = canvasRef.current!;
+    const ctx = canvas.getContext("2d")!;
+
+    const draw = () => {
+      const v = videoRef.current!;
+      const c = canvasRef.current!;
+      const w = c.width,
+        h = c.height;
+
+      // Очистити
+      ctx.clearRect(0, 0, w, h);
+
+      if (v.readyState < 2) {
+        raf = requestAnimationFrame(draw);
+        return;
+      }
+
+      // Масштаби: відео натуральне -> розміри canvas
+      const vw = v.videoWidth || 1;
+      const vh = v.videoHeight || 1;
+      const sx = w / vw;
+      const sy = h / vh;
+
+      // Вибираємо детеки близькі за часом
+      const nowMs = (v.currentTime || 0) * 1000;
+      const k = Math.round(nowMs / bucketed.windowMs);
+
+      const current: typeof detections = (bucketed.buckets.get(k) || [])
+        .concat(bucketed.buckets.get(k - 1) || [])
+        .concat(bucketed.buckets.get(k + 1) || [])
+        // Відфільтруємо далі 160мс
+        .filter((d) => Math.abs(d.t_ms - nowMs) <= 160);
+
+      // Малюємо
+      ctx.lineWidth = 2;
+      ctx.font =
+        "12px ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
+      ctx.textBaseline = "top";
+
+      // !
+      for (const det of current) {
+        const [a, b, c, d_] = det.bbox as [number, number, number, number];
+
+        // Розміри canvas
+        const cw = w,
+          ch = h;
+        // Масштаби відео->canvas (для піксельних bbox)
+        const sx = cw / vw,
+          sy = ch / vh;
+
+        // Евристика формату bbox
+        const looksNormalized = [a, b, c, d_].every((v) => Math.abs(v) <= 1.5);
+
+        let x: number, y: number, ww: number, hh: number;
+
+        if (looksNormalized) {
+          // Нормалізовані [x, y, w, h] у частках
+          x = a * cw;
+          y = b * ch;
+          ww = c * cw;
+          hh = d_ * ch;
+        } else {
+          // Піксельні: або [x, y, w, h], або [x1, y1, x2, y2]
+          const isXYXY = c > a && d_ > b && c <= vw + 4 && d_ <= vh + 4;
+          if (isXYXY) {
+            x = a * sx;
+            y = b * sy;
+            ww = (c - a) * sx;
+            hh = (d_ - b) * sy;
+          } else {
+            x = a * sx;
+            y = b * sy;
+            ww = c * sx;
+            hh = d_ * sy;
+          }
+        }
+
+        // Clamp у межі canvas (бокси можуть виходити за 0..1)
+        x = Math.max(-ww, Math.min(x, cw));
+        y = Math.max(-hh, Math.min(y, ch));
+        ww = Math.max(1, Math.min(ww, cw - Math.max(0, x)));
+        hh = Math.max(1, Math.min(hh, ch - Math.max(0, y)));
+
+        // Рамка
+        ctx.strokeStyle = det.matched_person_id
+          ? "rgba(37,99,235,0.95)"
+          : "rgba(220,38,38,0.95)";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x, y, ww, hh);
+
+        // Підпис
+        const label = det.matched_person_id
+          ? `${nameById.get(det.matched_person_id) || "person"} ${(
+              det.match_confidence ?? 0
+            ).toFixed(2)}`
+          : `unknown ${(det.match_confidence ?? 0).toFixed(2)}`;
+
+        const padX = 4,
+          padY = 2;
+        const textW = ctx.measureText(label).width;
+        const boxW = textW + padX * 2;
+        const boxH = 16 + padY * 2;
+        const lx = Math.max(0, Math.min(x, cw - boxW));
+        const ly = Math.max(0, y - boxH - 2);
+
+        ctx.fillStyle = det.matched_person_id
+          ? "rgba(37,99,235,0.95)"
+          : "rgba(220,38,38,0.95)";
+        ctx.fillRect(lx, ly, boxW, boxH);
+        ctx.fillStyle = "white";
+        ctx.fillText(label, lx + padX, ly + padY);
+      }
+
+      // !
+
+      raf = requestAnimationFrame(draw);
+    };
+
+    const onLoaded = () => {
+      fitCanvas();
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(draw);
+    };
+
+    const onResize = () => fitCanvas();
+
+    video.addEventListener("loadedmetadata", onLoaded);
+    window.addEventListener("resize", onResize);
+
+    // Якщо метадані вже є (перезавантаження сторінки)
+    if (video.readyState >= 1) onLoaded();
+
+    return () => {
+      cancelAnimationFrame(raf);
+      video.removeEventListener("loadedmetadata", onLoaded);
+      window.removeEventListener("resize", onResize);
+    };
+  }, [bucketed, persons]);
+
+  return (
+    <div
+      ref={containerRef}
+      style={{ position: "relative", width: "100%", maxWidth: 960 }}
+    >
+      <video
+        ref={videoRef}
+        src={src}
+        controls
+        style={{
+          display: "block",
+          width: "100%",
+          height: "auto",
+          borderRadius: 8,
+          background: "#000",
+        }}
+        playsInline
+      />
+      <canvas
+        ref={canvasRef}
+        style={{
+          position: "absolute",
+          inset: 0,
+          width: "100%",
+          height: "100%",
+          pointerEvents: "none",
+        }}
+      />
+    </div>
+  );
+}

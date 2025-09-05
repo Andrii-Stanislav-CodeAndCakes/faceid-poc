@@ -8,7 +8,10 @@ import {
   UseInterceptors,
   Header,
 } from "@nestjs/common";
-import { Query } from "@nestjs/common";
+import { Query, Req, Res } from "@nestjs/common";
+import type { Request, Response } from "express";
+import fs from "node:fs";
+import fsp from "node:fs/promises";
 
 import { FileInterceptor } from "@nestjs/platform-express";
 import { diskStorage } from "multer";
@@ -74,6 +77,52 @@ export class VideosController {
   @Get(":id/detections")
   async detections(@Param("id") id: string) {
     return this.videos.getDetections(id);
+  }
+
+  @Get(":id/stream")
+  async stream(
+    @Param("id") id: string,
+    @Req() req: Request,
+    @Res() res: Response
+  ) {
+    const v = await this.videos.getByIdOrThrow(id);
+    const filePath = v.path as string;
+
+    // Перевірка існування
+    let stat;
+    try {
+      stat = await fsp.stat(filePath);
+    } catch {
+      res.status(404).send("video_not_found");
+      return;
+    }
+
+    const fileSize = stat.size;
+    const range = req.headers.range;
+
+    if (range) {
+      // bytes=start-end
+      const [startStr, endStr] = range.replace(/bytes=/, "").split("-");
+      const start = Number.parseInt(startStr, 10) || 0;
+      const end = endStr ? Number.parseInt(endStr, 10) : fileSize - 1;
+      const chunkSize = Math.max(0, end - start + 1);
+
+      res.status(206);
+      res.setHeader("Content-Range", `bytes ${start}-${end}/${fileSize}`);
+      res.setHeader("Accept-Ranges", "bytes");
+      res.setHeader("Content-Length", String(chunkSize));
+      res.setHeader("Content-Type", "video/mp4");
+
+      const stream = fs.createReadStream(filePath, { start, end });
+      stream.pipe(res);
+    } else {
+      res.status(200);
+      res.setHeader("Content-Length", String(fileSize));
+      res.setHeader("Accept-Ranges", "bytes");
+      res.setHeader("Content-Type", "video/mp4");
+
+      fs.createReadStream(filePath).pipe(res);
+    }
   }
 
   @Get()
