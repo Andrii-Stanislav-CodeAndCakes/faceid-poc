@@ -1,6 +1,25 @@
-fastapi==0.111.0
-uvicorn[standard]==0.30.0
-opencv-python-headless==4.10.0.84
+# core pin — критично!
 numpy==1.26.4
+
+# onnxruntime, сумісний із numpy<2
+onnxruntime==1.17.3
+
+# face pipeline
 insightface==0.7.3
-onnxruntime==1.18.0
+opencv-python-headless==4.9.0.80
+
+# action model (torchvision video)
+torch==2.3.1       # CPU wheel
+torchvision==0.18.1
+
+# YOLO
+ultralytics==8.3.34
+
+# emotions stack
+hsemotion==0.3.0
+timm==0.9.16
+pillow==10.3.0
+
+# api
+fastapi==0.110.0
+uvicorn[standard]==0.29.0

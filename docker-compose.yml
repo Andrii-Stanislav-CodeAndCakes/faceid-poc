@@ -58,20 +58,22 @@ services:
   infer:
     build: ./infer
     environment:
-      ACTION_WHITELIST=entering,exiting,waiting,sitting,standing,walking,running,carrying,drinking,eating,using_phone,working_on_computer,hugging,handshaking,falling,lying_down,sleeping,arguing,fighting
-      ACTION_CONF_MIN=0.55
-      ACTION_MARGIN_MIN=0.10
-      PERSON_MODE=yolo
-      PERSON_YOLO_MODEL=yolov8n.pt
-      PERSON_CONF=0.25
-      PERSON_EXPAND_W=2.2
-      PERSON_EXPAND_H=3.0
-      TRACK_IOU_MIN=0.30
-      TRACK_MAX_AGE=12
-      ACTION_SMOOTH_WIN=15
-      ACTION_SMOOTH_TYPE=ema
+      ACTION_WHITELIST: "entering,exiting,waiting,sitting,standing,walking,running,carrying,drinking,eating,using_phone,working_on_computer,hugging,handshaking,falling,lying_down,sleeping,arguing,fighting"
+      ACTION_OTHER_LABEL: "other"
+      ACTION_LABEL_ALIASES: '{"playing_poker":"sitting","reading_book":"waiting"}'
+      ACTION_CONF_MIN: "0.55"
+      ACTION_MARGIN_MIN: "0.10"
+      PERSON_MODE: "yolo"
+      PERSON_YOLO_MODEL: "yolov8n.pt"
+      PERSON_CONF: "0.25"
+      PERSON_EXPAND_W: "2.2"
+      PERSON_EXPAND_H: "3.0"
+      TRACK_IOU_MIN: "0.30"
+      TRACK_MAX_AGE: "12"
+      ACTION_SMOOTH_WIN: "15"
+      ACTION_SMOOTH_TYPE: "ema"
       DEBUG: "1"
-      LOG_LEVEL: DEBUG
+      LOG_LEVEL: "DEBUG"
       ACTION_ENABLE: "1"
       ACTION_MIN_CONF: "0.35"
       ACTION_CLIP_LEN: "16"
