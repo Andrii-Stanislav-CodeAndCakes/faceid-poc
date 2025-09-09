@@ -17,7 +17,7 @@ export default function NewPersonPage() {
     const res = await fetch(`${API}/persons`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ display_name: name }),
+      body: JSON.stringify({ name }),
     });
     const json = await res.json();
     setBusy(false);

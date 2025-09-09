@@ -1,7 +1,7 @@
 export class CreatePersonDto {
-  display_name!: string;
+  name!: string;
 }
 
 export class UpdatePersonDto {
-  display_name?: string;
+  name?: string;
 }

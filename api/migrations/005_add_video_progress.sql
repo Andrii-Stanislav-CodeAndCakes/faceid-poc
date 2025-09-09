@@ -1,5 +1,0 @@
-ALTER TABLE video
-  ADD COLUMN IF NOT EXISTS stage TEXT DEFAULT 'queued',
-  ADD COLUMN IF NOT EXISTS progress INTEGER DEFAULT 0;
-
-CREATE INDEX IF NOT EXISTS video_stage_idx ON video(stage);

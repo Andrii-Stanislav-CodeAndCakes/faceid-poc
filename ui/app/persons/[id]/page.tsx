@@ -33,7 +33,7 @@ export default function PersonPage() {
     <div className="p-6 space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-semibold">{data.display_name}</h1>
+          <h1 className="text-2xl font-semibold">{data.name}</h1>
           <div className="text-sm text-gray-500">
             Embeddings: {data.embeddings_count}
           </div>

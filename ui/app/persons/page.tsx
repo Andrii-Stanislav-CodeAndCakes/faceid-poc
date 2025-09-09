@@ -30,7 +30,7 @@ export default function PersonsListPage() {
           {data.items.map((p: any) => (
             <li key={p.id} className="p-4 border rounded-xl hover:shadow">
               <Link href={`/persons/${p.id}`}>
-                <div className="text-lg font-medium">{p.display_name}</div>
+                <div className="text-lg font-medium">{p.name}</div>
                 <div className="text-sm text-gray-500 mt-1">
                   Embeddings: {p.embeddings_count}
                 </div>

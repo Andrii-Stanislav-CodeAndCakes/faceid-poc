@@ -17,13 +17,13 @@ export class ReviewController {
   // Відкрита черга по відео
   @Get("tasks")
   async tasks(
-    @Query("videoId") videoId?: string,
+    @Query("videoId") video_id?: string,
     @Query("status") status = "open"
   ) {
     const q = [];
     const p: any[] = [];
-    if (videoId) {
-      p.push(videoId);
+    if (video_id) {
+      p.push(video_id);
       q.push(`d.video_id = $${p.length}`);
     }
     if (status) {

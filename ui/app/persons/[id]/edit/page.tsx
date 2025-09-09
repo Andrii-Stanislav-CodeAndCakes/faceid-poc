@@ -21,7 +21,7 @@ export default function PersonEditPage() {
     const res = await fetch(`${API}/persons/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ display_name: name || data.display_name }),
+      body: JSON.stringify({ name: name || data.name }),
     });
     if (res.ok) router.push(`/persons/${id}`);
   }
@@ -32,7 +32,7 @@ export default function PersonEditPage() {
       <form onSubmit={onSubmit} className="space-y-4">
         <input
           className="w-full border rounded-lg p-3"
-          defaultValue={data.display_name}
+          defaultValue={data.name}
           onChange={(e) => setName(e.target.value)}
         />
         <button className="px-4 py-2 rounded-lg bg-black text-white">

@@ -33,7 +33,7 @@ type Detection = {
   emotion_confidence?: number | null;
 };
 
-type Person = { id: string; display_name: string; embeddings_count: number };
+type Person = { id: string; name: string; embeddings_count: number };
 type ReviewTask = {
   task_id: string;
   detection_id: string;
@@ -165,7 +165,7 @@ function DetectionsTable({
 }) {
   console.log("rows");
   const byId = useMemo(
-    () => new Map(persons.map((p) => [p.id, p.display_name])),
+    () => new Map(persons.map((p) => [p.id, p.name])),
     [persons]
   );
 
@@ -227,7 +227,7 @@ function UnknownsPanel({
     const res = await fetch(`${API}/persons`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ display_name: name }),
+      body: JSON.stringify({ name }),
     });
     const p = await res.json();
     setCreateName("");
@@ -291,7 +291,7 @@ function UnknownsPanel({
                   <option value="">— Оберіть персону —</option>
                   {persons.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.display_name} ({p.embeddings_count})
+                      {p.name} ({p.embeddings_count})
                     </option>
                   ))}
                 </select>
@@ -423,7 +423,7 @@ function VideoWithBoxes({
     action?: string;
     action_confidence?: number | null;
   }>;
-  persons: Array<{ id: string; display_name: string }>;
+  persons: Array<{ id: string; name: string }>;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -431,7 +431,7 @@ function VideoWithBoxes({
 
   // Зручна мапа personId -> name
   const nameById = useMemo(
-    () => new Map(persons.map((p) => [p.id, p.display_name])),
+    () => new Map(persons.map((p) => [p.id, p.name])),
     [persons]
   );
 

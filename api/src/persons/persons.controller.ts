@@ -28,7 +28,7 @@ export class PersonsController {
 
   @Post()
   async create(@Body() dto: CreatePersonDto) {
-    return this.svc.createPerson(dto.display_name);
+    return this.svc.createPerson(dto.name);
   }
 
   @Get()
@@ -46,7 +46,7 @@ export class PersonsController {
 
   @Patch(":id")
   async update(@Param("id") id: string, @Body() dto: UpdatePersonDto) {
-    return this.svc.updatePerson(id, dto.display_name);
+    return this.svc.updatePerson(id, dto.name);
   }
 
   @Post(":id/photos")

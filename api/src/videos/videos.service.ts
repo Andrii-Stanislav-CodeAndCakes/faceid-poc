@@ -61,7 +61,7 @@ export class VideosService {
     return rows[0];
   }
 
-  async getDetections(videoId: string) {
+  async getDetections(video_id: string) {
     const { rows } = await this.db.pool.query(
       `SELECT
         id,
@@ -77,7 +77,7 @@ export class VideosService {
      WHERE video_id = $1
      ORDER BY t_ms ASC
      LIMIT 1000`,
-      [videoId]
+      [video_id]
     );
     return rows;
   }
@@ -142,6 +142,7 @@ export class VideosService {
 
         // 3) Пошук найближчої відомої особи
         const { rows: krows } = await this.db.pool.query(
+          // TODO: fix this
           `SELECT person_id, id as fe_id, (1 - (embedding <=> $1::vector)) AS cosine_sim
            FROM face_embedding
            WHERE person_id IS NOT NULL

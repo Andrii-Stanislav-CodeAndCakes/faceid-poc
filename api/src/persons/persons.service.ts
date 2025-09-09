@@ -13,12 +13,12 @@ const DATA_DIR = process.env.DATA_DIR || "/data";
 
 @Injectable()
 export class PersonsService {
-  async createPerson(display_name: string) {
+  async createPerson(name: string) {
     const rows = await query(
-      `INSERT INTO person (id, display_name, created_at)
+      `INSERT INTO person (id, name, created_at)
        VALUES (gen_random_uuid(), $1, NOW())
-       RETURNING id, display_name, created_at`,
-      [display_name]
+       RETURNING id, name, created_at`,
+      [name]
     );
     return rows[0];
   }
@@ -28,7 +28,7 @@ export class PersonsService {
       `SELECT COUNT(*)::int as count FROM person`
     );
     const items = await query(
-      `SELECT p.id, p.display_name, p.created_at,
+      `SELECT p.id, p.name, p.created_at,
               COALESCE(e.cnt, 0) as embeddings_count
        FROM person p
        LEFT JOIN (
@@ -45,7 +45,7 @@ export class PersonsService {
 
   async getPerson(id: string) {
     const persons = await query(
-      `SELECT id, display_name, created_at
+      `SELECT id, name, created_at
        FROM person WHERE id = $1`,
       [id]
     );
@@ -66,13 +66,13 @@ export class PersonsService {
     };
   }
 
-  async updatePerson(id: string, display_name?: string) {
-    if (!display_name) return this.getPerson(id);
+  async updatePerson(id: string, name?: string) {
+    if (!name) return this.getPerson(id);
     const rows = await query(
-      `UPDATE person SET display_name = $2
+      `UPDATE person SET name = $2
        WHERE id = $1
-       RETURNING id, display_name, created_at`,
-      [id, display_name]
+       RETURNING id, name, created_at`,
+      [id, name]
     );
     return rows[0];
   }
